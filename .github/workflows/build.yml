@@ -1,0 +1,72 @@
+name: Build jar
+
+on:
+  push:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Find project (unpack fantikolistik.zip if it is in the repo)
+        run: |
+          if [ -f fantikolistik.zip ]; then
+            rm -rf proj
+            mkdir -p proj
+            unzip -q -o fantikolistik.zip -d proj
+            DIR="$(dirname "$(find proj -maxdepth 3 -name build.gradle | head -n1)")"
+          else
+            DIR="."
+          fi
+          echo "PROJ=$DIR" >> "$GITHUB_ENV"
+          echo "Project dir: $DIR"
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: 9.2.1
+
+      - name: Prepare menu video frames
+        working-directory: ${{ env.PROJ }}
+        run: |
+          pip install pillow -q
+          mkdir -p /tmp/fr
+          if [ -f menu.mp4 ]; then
+            sudo apt-get update -qq
+            sudo apt-get install -y -qq ffmpeg
+            ffmpeg -v error -y -t 12 -i menu.mp4 -vf "fps=8,scale=384:216:flags=lanczos" /tmp/fr/f%03d.png
+          fi
+          python3 tools/make_sheets.py
+
+      - name: Build
+        working-directory: ${{ env.PROJ }}
+        run: gradle build --no-daemon -Pmod_version=1.0.${{ github.run_number }}
+
+      - name: Collect jar
+        working-directory: ${{ env.PROJ }}
+        run: |
+          mkdir -p out
+          cp $(ls build/libs/*.jar | grep -v sources) out/
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: fantikolistik-jar
+          path: ${{ env.PROJ }}/out/*.jar
+
+      - name: Publish release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v1.0.${{ github.run_number }}
+          name: Fantikolistik 1.0.${{ github.run_number }}
+          files: ${{ env.PROJ }}/out/*.jar
+          make_latest: true
